@@ -32,6 +32,10 @@ export function PdfCanvasViewer({
 }: PdfCanvasViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [numPages, setNumPages] = useState<number>(0);
+  const [pdfDoc, setPdfDoc] = useState<{
+    numPages: number;
+    getPage: (pageNumber: number) => Promise<any>;
+  } | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [containerWidth, setContainerWidth] = useState<number>(0);
@@ -50,7 +54,7 @@ export function PdfCanvasViewer({
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) {
         if (entry.contentRect.width > 0) {
-          setContainerWidth(entry.contentRect.width);
+          setContainerWidth(Math.round(entry.contentRect.width));
         }
       }
     });
@@ -59,9 +63,60 @@ export function PdfCanvasViewer({
     return () => observer.disconnect();
   }, []);
 
-  // Render PDF pages onto canvases
+  // Load PDF document only when pdfData changes, destroying previous loadingTask cleanly
   useEffect(() => {
-    if (!pdfData || pdfData.length === 0) return;
+    if (!pdfData || pdfData.length === 0) {
+      setPdfDoc(null);
+      setNumPages(0);
+      return;
+    }
+
+    let isCancelled = false;
+    let activeTask: { destroy: () => Promise<void>; promise: Promise<any> } | null = null;
+
+    async function loadPdf() {
+      try {
+        setIsLoading(true);
+        setError(null);
+
+        const pdfjs = await getPdfJs();
+        const loadingTask = pdfjs.getDocument({
+          data: pdfData.slice(),
+          cMapUrl: "https://unpkg.com/pdfjs-dist@6.3.289/cmaps/",
+          cMapPacked: true,
+        });
+        activeTask = loadingTask;
+
+        const doc = await loadingTask.promise;
+        if (isCancelled) {
+          await loadingTask.destroy().catch(() => {});
+          return;
+        }
+        setNumPages(doc.numPages);
+        setPdfDoc(doc);
+      } catch (err: unknown) {
+        if (!isCancelled) {
+          console.error("[PdfCanvasViewer] Render error:", err);
+          setError(err instanceof Error ? err.message : "Failed to render PDF canvas");
+          setIsLoading(false);
+          onRenderError?.();
+        }
+      }
+    }
+
+    void loadPdf();
+
+    return () => {
+      isCancelled = true;
+      if (activeTask) {
+        void activeTask.destroy().catch(() => {});
+      }
+    };
+  }, [pdfData]);
+
+  // Render loaded PDF pages onto canvases when doc, page count, zoom, or container width changes
+  useEffect(() => {
+    if (!pdfDoc || numPages <= 0) return;
 
     let isCancelled = false;
 
@@ -75,26 +130,13 @@ export function PdfCanvasViewer({
     });
     renderTasksRef.current = [];
 
-    async function renderPdf() {
+    async function renderPages() {
       try {
         setIsLoading(true);
-        setError(null);
+        const doc = pdfDoc;
+        if (!doc) return;
 
-        const pdfjs = await getPdfJs();
-        const loadingTask = pdfjs.getDocument({
-          data: pdfData.slice(),
-          // Use standard fonts
-          cMapUrl: "https://unpkg.com/pdfjs-dist@6.3.289/cmaps/",
-          cMapPacked: true,
-        });
-
-        const doc = await loadingTask.promise;
-        if (isCancelled) return;
-
-        setNumPages(doc.numPages);
-
-        // Calculate responsive scale
-        // Standard A4 width is 595.28 pt. We fit to container width with padding.
+        // Calculate responsive scale (standard A4 width is 595.28 pt)
         const effectiveContainerWidth =
           containerWidth > 0
             ? containerWidth
@@ -109,10 +151,6 @@ export function PdfCanvasViewer({
         // DPR for sharp Retina display (cap at 2.5 for mobile memory efficiency)
         const dpr = Math.min(typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1, 2.5);
 
-        // Wait a tick for canvas refs to mount in DOM if numPages changed
-        await new Promise((resolve) => setTimeout(resolve, 30));
-        if (isCancelled) return;
-
         for (let i = 1; i <= doc.numPages; i++) {
           if (isCancelled) return;
 
@@ -125,7 +163,6 @@ export function PdfCanvasViewer({
           const context = canvas.getContext("2d");
           if (!context) continue;
 
-          // Scale viewport by dpr for razor-sharp canvas resolution
           const viewport = page.getViewport({ scale: targetScale * dpr });
 
           canvas.width = Math.floor(viewport.width);
@@ -143,7 +180,6 @@ export function PdfCanvasViewer({
           renderTasksRef.current.push(task);
 
           await task.promise.catch((err: { name?: string }) => {
-            // Ignore normal render cancellations caused by rapid recompiles
             if (err?.name !== "RenderingCancelledException") {
               console.warn(`[PdfCanvasViewer] Page ${i} render warning:`, err);
             }
@@ -163,7 +199,7 @@ export function PdfCanvasViewer({
       }
     }
 
-    void renderPdf();
+    void renderPages();
 
     return () => {
       isCancelled = true;
@@ -176,7 +212,7 @@ export function PdfCanvasViewer({
       });
       renderTasksRef.current = [];
     };
-  }, [pdfData, zoomLevel, containerWidth]);
+  }, [pdfDoc, numPages, zoomLevel, containerWidth]);
 
   return (
     <div

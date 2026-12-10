@@ -9,11 +9,11 @@ async function getPdfJs() {
   const pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
   if (typeof window !== "undefined" && !workerConfigured) {
     try {
-      // Configure worker for browser runtime
-      pdfjsLib.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.mjs`;
+      const workerMod = await import("pdfjs-dist/legacy/build/pdf.worker.min.mjs?url");
+      pdfjsLib.GlobalWorkerOptions.workerSrc = workerMod.default;
       workerConfigured = true;
     } catch {
-      // Fallback to workerless if network restricted
+      // Fallback to workerless if bundler URL import unavailable
     }
   }
   return pdfjsLib;
@@ -74,28 +74,32 @@ export async function extractTextFromPdf(file: File): Promise<{ text: string; pa
   });
 
   const doc = await loadingTask.promise;
-  const pageCount = doc.numPages;
-  const pageTexts: string[] = [];
+  try {
+    const pageCount = doc.numPages;
+    const pageTexts: string[] = [];
 
-  for (let pageNum = 1; pageNum <= pageCount; pageNum++) {
-    const page = await doc.getPage(pageNum);
-    const content = await page.getTextContent();
-    const formatted = formatPdfTextItems(
-      content.items as Array<{ str?: string; transform?: number[] }>
-    );
-    if (formatted.trim()) {
-      pageTexts.push(formatted.trim());
+    for (let pageNum = 1; pageNum <= pageCount; pageNum++) {
+      const page = await doc.getPage(pageNum);
+      const content = await page.getTextContent();
+      const formatted = formatPdfTextItems(
+        content.items as Array<{ str?: string; transform?: number[] }>
+      );
+      if (formatted.trim()) {
+        pageTexts.push(formatted.trim());
+      }
     }
-  }
 
-  const combined = pageTexts.join("\n\n---\n\n");
-  if (!combined.trim()) {
-    throw new Error(
-      "No readable text found in this PDF. If it's a scanned image, please upload a searchable PDF or plain text/LaTeX."
-    );
-  }
+    const combined = pageTexts.join("\n\n---\n\n");
+    if (!combined.trim()) {
+      throw new Error(
+        "No readable text found in this PDF. If it's a scanned image, please upload a searchable PDF or plain text/LaTeX."
+      );
+    }
 
-  return { text: combined, pageCount };
+    return { text: combined, pageCount };
+  } finally {
+    await loadingTask.destroy().catch(() => {});
+  }
 }
 
 /**

@@ -215,15 +215,24 @@ Please modify or generate the LaTeX document to fulfill this request using the c
 
       const functionCalls = response.functionCalls;
       if (functionCalls && functionCalls.length > 0) {
-        for (const call of functionCalls) {
+        const modelContent = response.candidates?.[0]?.content;
+        if (modelContent?.parts && modelContent.parts.length > 0) {
+          currentContents.push(modelContent);
+        } else {
           currentContents.push({
             role: "model",
-            parts: [{ functionCall: call }],
+            parts: functionCalls.map((call) => ({ functionCall: call })),
           });
+        }
 
-          let toolResult: any = null;
+        const functionResponseParts: Array<{
+          functionResponse: { name: string | undefined; response: unknown };
+        }> = [];
+
+        for (const call of functionCalls) {
+          let toolResult: unknown = null;
           if (call.name === "search_career_knowledge") {
-            const queryArg = String((call.args as any)?.query || message);
+            const queryArg = String((call.args as Record<string, unknown> | undefined)?.query || message);
             const chunks = await searchKnowledgeEvidence(locals, session.user.id, queryArg);
             toolResult = {
               query: queryArg,
@@ -242,18 +251,18 @@ Please modify or generate the LaTeX document to fulfill this request using the c
             toolResult = { error: `Unknown tool: ${call.name}` };
           }
 
-          currentContents.push({
-            role: "user",
-            parts: [
-              {
-                functionResponse: {
-                  name: call.name,
-                  response: toolResult,
-                },
-              },
-            ],
+          functionResponseParts.push({
+            functionResponse: {
+              name: call.name,
+              response: toolResult,
+            },
           });
         }
+
+        currentContents.push({
+          role: "user",
+          parts: functionResponseParts,
+        });
       } else {
         finalResponseText = response.text || "";
         break;

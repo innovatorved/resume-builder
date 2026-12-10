@@ -83,7 +83,12 @@ export function KnowledgePage() {
   const wsRef = useRef<WebSocket | null>(null);
 
   // Dedicated per-source Durable Object state & WebSocket
-  const [activeInspectedSource, setActiveInspectedSource] = useState<Source | null>(null);
+  const [inspectedSourceSnapshot, setInspectedSourceSnapshot] = useState<Source | null>(null);
+  const activeInspectedSource = useMemo(() => {
+    if (!inspectedSourceSnapshot) return null;
+    return sources.find((s) => s.id === inspectedSourceSnapshot.id) ?? inspectedSourceSnapshot;
+  }, [sources, inspectedSourceSnapshot]);
+  const setActiveInspectedSource = setInspectedSourceSnapshot;
   const [sourceWsConnected, setSourceWsConnected] = useState(false);
   const [sourceAnalysisLogs, setSourceAnalysisLogs] = useState<
     Array<{ id: string; runId: string; stage: string; message: string; createdAt: string }>
@@ -218,8 +223,9 @@ export function KnowledgePage() {
                 void loadStatus();
               }
             } else if (data.type === "run_details") {
-              if (data.data?.run) {
-                setSelectedRunForLogs(data.data.run);
+              const runPayload = data.data?.run ?? (data.data?.id ? data.data : null);
+              if (runPayload) {
+                setSelectedRunForLogs(runPayload);
               }
             } else if (data.type === "run_failed") {
               setRuns((prev) =>
@@ -399,7 +405,7 @@ export function KnowledgePage() {
       }
       setSourceWsConnected(false);
     };
-  }, [activeInspectedSource?.id]);
+  }, [activeInspectedSource?.id, activeInspectedSource?.status]);
 
   const documents = useMemo(() => {
     const list: Array<[string, string]> = [
@@ -408,10 +414,15 @@ export function KnowledgePage() {
     ];
     for (const source of sources) {
       if (source.artifactReady) {
-        list.push([
-          `sources/${source.id}.md`,
-          source.name || (source.url ? new URL(source.url).hostname : source.type),
-        ]);
+        let fallbackLabel: string = source.type;
+        if (source.url) {
+          try {
+            fallbackLabel = new URL(source.url).hostname;
+          } catch {
+            fallbackLabel = source.url;
+          }
+        }
+        list.push([`sources/${source.id}.md`, source.name || fallbackLabel]);
       }
     }
     return list;
@@ -461,8 +472,13 @@ export function KnowledgePage() {
           content = extracted.text;
           name = linkedInPdfFile.name;
           mimeType = "text/markdown";
-        } catch (err: any) {
-          console.warn("Could not extract text from LinkedIn PDF:", err);
+        } catch (err: unknown) {
+          setError(
+            err instanceof Error
+              ? `Could not extract text from LinkedIn PDF: ${err.message}`
+              : "Could not extract text from LinkedIn PDF. Please try another PDF."
+          );
+          return;
         } finally {
           setIsExtractingResume(false);
         }

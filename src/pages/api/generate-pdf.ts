@@ -1,4 +1,5 @@
 import type { APIRoute } from "astro";
+import { auth } from "@/lib/auth";
 import { sanitizeRawLatex } from "@/lib/latex/escape";
 import { generateLatex } from "@/lib/latex-generator";
 import type { ResumeData } from "@/types/resume";
@@ -92,6 +93,13 @@ async function compileViaYtotech(texContent: string): Promise<CompileAttemptResu
       if (isPdfBuffer(buffer)) {
         return { ok: true, pdfBuffer: buffer };
       }
+      const logText = new TextDecoder().decode(buffer).trim();
+      const isSyntaxLog = logText.includes("!") || logText.includes("LaTeX Error");
+      return {
+        ok: false,
+        retryable: !isSyntaxLog,
+        error: logText.slice(-1500) || "ytotech did not return a PDF",
+      };
     }
 
     const errText = await response.text().catch(() => "");
@@ -125,6 +133,13 @@ async function compileViaLatexOnline(texContent: string): Promise<CompileAttempt
       if (isPdfBuffer(buffer)) {
         return { ok: true, pdfBuffer: buffer };
       }
+      const logText = new TextDecoder().decode(buffer).trim();
+      const isSyntaxLog = logText.includes("!") || logText.includes("LaTeX Error");
+      return {
+        ok: false,
+        retryable: !isSyntaxLog,
+        error: logText.slice(-1500) || "latexonline.cc did not return a PDF",
+      };
     }
 
     const errText = await response.text().catch(() => "");
@@ -144,6 +159,16 @@ async function compileViaLatexOnline(texContent: string): Promise<CompileAttempt
 
 export const POST: APIRoute = async ({ request }) => {
   try {
+    const session = await auth.api.getSession({
+      headers: request.headers,
+    });
+    if (!session?.user) {
+      return new Response(JSON.stringify({ error: "Unauthorized" }), {
+        status: 401,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
     const body = (await request.json()) as { rawLatex?: string } & Partial<ResumeData>;
 
     if (!body) {

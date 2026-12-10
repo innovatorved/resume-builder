@@ -45,4 +45,25 @@ describe("R2 presigned storage validation", () => {
       })
     ).rejects.toThrow("Invalid file extension");
   });
+
+  test("createPresignedUploadUrl generates a SigV4 presigned R2 URL", async () => {
+    const { uploadUrl, key } = await createPresignedUploadUrl({
+      userId: "user-1",
+      resumeId: "resume-1",
+      versionId: "v-1",
+      type: "source",
+      contentType: "application/x-latex",
+      extension: "tex",
+      env: {
+        R2_ACCOUNT_ID: "testaccount",
+        R2_ACCESS_KEY_ID: "testkey",
+        R2_SECRET_ACCESS_KEY: "testsecret",
+        R2_BUCKET: "test-bucket",
+      },
+    });
+    expect(key).toBe("resumes/user-1/resume-1/source/v-1.tex");
+    expect(uploadUrl).toContain("https://testaccount.r2.cloudflarestorage.com/test-bucket/resumes/user-1/resume-1/source/v-1.tex");
+    expect(uploadUrl).toContain("X-Amz-Signature=");
+    expect(uploadUrl).toContain("X-Amz-Expires=180");
+  });
 });

@@ -1,5 +1,3 @@
-import { GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
-import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { getR2Client } from "./s3-client";
 
 export function isR2Configured(env?: Record<string, string | undefined>): boolean {
@@ -54,21 +52,24 @@ export async function createPresignedUploadUrl({
     throw new Error("Invalid file extension");
   }
 
-  const s3 = getR2Client(env);
+  const { client, endpoint } = getR2Client(env);
   const bucket = getR2BucketName(env);
 
   // Strict key prefix format: resumes/{userId}/{resumeId}/{type}/{versionId}.{ext}
   const key = `resumes/${userId}/${resumeId}/${type}/${versionId}.${fileExt}`;
 
-  const command = new PutObjectCommand({
-    Bucket: bucket,
-    Key: key,
-    ContentType: contentType,
-  });
+  const url = new URL(`${endpoint}/${bucket}/${key}`);
+  url.searchParams.set("X-Amz-Expires", String(expiresInSeconds));
 
-  const uploadUrl = await getSignedUrl(s3, command, { expiresIn: expiresInSeconds });
+  const signed = await client.sign(
+    new Request(url, {
+      method: "PUT",
+      headers: { "Content-Type": contentType },
+    }),
+    { aws: { signQuery: true } }
+  );
 
-  return { uploadUrl, key };
+  return { uploadUrl: signed.url, key };
 }
 
 export interface PresignedDownloadOptions {
@@ -84,14 +85,16 @@ export async function createPresignedDownloadUrl({
   expiresInSeconds = 120, // 2 minutes default
   env,
 }: PresignedDownloadOptions) {
-  const s3 = getR2Client(env);
+  const { client, endpoint } = getR2Client(env);
   const bucket = getR2BucketName(env);
 
-  const command = new GetObjectCommand({
-    Bucket: bucket,
-    Key: key,
-    ResponseContentDisposition: `attachment; filename="${filename}"`,
+  const url = new URL(`${endpoint}/${bucket}/${key}`);
+  url.searchParams.set("X-Amz-Expires", String(expiresInSeconds));
+  url.searchParams.set("response-content-disposition", `attachment; filename="${filename}"`);
+
+  const signed = await client.sign(new Request(url, { method: "GET" }), {
+    aws: { signQuery: true },
   });
 
-  return await getSignedUrl(s3, command, { expiresIn: expiresInSeconds });
+  return signed.url;
 }

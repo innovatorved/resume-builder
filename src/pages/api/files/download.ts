@@ -1,7 +1,7 @@
 import type { APIRoute } from "astro";
 import { and, eq } from "drizzle-orm";
 import { auth } from "@/lib/auth";
-import { getSyncCloudflareEnv } from "@/lib/cloudflare-env";
+import { getCloudflareEnv } from "@/lib/cloudflare-env";
 import { db } from "@/lib/db";
 import { resume, resumeVersion } from "@/lib/db/schema";
 import { createPresignedDownloadUrl, isR2Configured } from "@/lib/r2/presigned";
@@ -48,6 +48,7 @@ export const GET: APIRoute = async ({ request, locals }) => {
       resumeId: resumeVersion.resumeId,
       sourceKey: resumeVersion.sourceKey,
       pdfKey: resumeVersion.pdfKey,
+      rawLatex: resumeVersion.rawLatex,
       resumeName: resume.name,
       userId: resume.userId,
     };
@@ -99,7 +100,19 @@ export const GET: APIRoute = async ({ request, locals }) => {
     const safeTitle = record.resumeName.toLowerCase().replace(/[^a-z0-9_-]/g, "-") || "resume";
     const filename = `${safeTitle}-v${record.versionNumber}.${fileType === "source" ? "tex" : "pdf"}`;
 
-    const env = getSyncCloudflareEnv(locals);
+    // Initial, duplicated, and knowledge-generated versions store rawLatex in DB without uploading to R2 (pdfKey is null).
+    // Serve rawLatex directly when requested as a direct download so .tex downloads never 404 from R2.
+    if (fileType === "source" && !record.pdfKey && record.rawLatex && redirect) {
+      return new Response(record.rawLatex, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/x-latex; charset=utf-8",
+          "Content-Disposition": `attachment; filename="${filename}"`,
+        },
+      });
+    }
+
+    const env = await getCloudflareEnv(locals);
 
     if (!isR2Configured(env)) {
       return new Response(

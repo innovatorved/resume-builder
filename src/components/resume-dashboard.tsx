@@ -818,6 +818,7 @@ export function ResumeDashboard({ initialResumes }: ResumeDashboardProps) {
                   disabled={isUploadingResume}
                   onChange={(e) => {
                     const file = e.target.files?.[0];
+                    e.target.value = "";
                     if (file) void handleUploadResumeFile(file);
                   }}
                 />

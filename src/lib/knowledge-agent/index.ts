@@ -277,10 +277,11 @@ export class KnowledgeAgent extends Agent<Env> {
     const generation = source.generation + 1;
     const previousRun = source.activeRunId;
     if (previousRun) {
+      const previous = this.findRun(previousRun);
+      const shouldTerminate = Boolean(previous && !terminalRunStatuses.has(previous.status));
       this.sql`UPDATE ingestion_runs SET status='superseded', completed_at=${now()}
         WHERE id=${previousRun} AND status NOT IN ('searchable','unchanged','failed_retryable','failed_permanent','cancelled','superseded')`;
-      const previous = this.findRun(previousRun);
-      if (previous && !terminalRunStatuses.has(previous.status)) {
+      if (shouldTerminate) {
         try {
           await this.terminateWorkflow(previousRun);
         } catch {
@@ -896,7 +897,13 @@ export class KnowledgeAgent extends Agent<Env> {
       WHERE status NOT IN ('searchable', 'unchanged', 'failed_retryable', 'failed_permanent', 'cancelled', 'superseded')
       AND created_at < ${fiveMinutesAgo}`;
     this.sql`UPDATE sources SET status='failed',error=COALESCE(error, 'Processing timed out')
-      WHERE status IN ('accepted', 'running') AND created_at < ${fiveMinutesAgo}`;
+      WHERE status IN ('accepted', 'running') AND (
+        active_run_id IN (
+          SELECT id FROM ingestion_runs
+          WHERE status = 'failed_permanent' AND created_at < ${fiveMinutesAgo}
+        )
+        OR (active_run_id IS NULL AND created_at < ${fiveMinutesAgo})
+      )`;
 
     if (this.env.KNOWLEDGE_SEARCH) {
       const pending = this.sources().filter(

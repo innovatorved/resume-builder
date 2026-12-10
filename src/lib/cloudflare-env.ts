@@ -13,6 +13,17 @@ function createKnowledgeFetcher(env: Record<string, any>): Fetcher {
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: bindings can come from multiple runtime contexts
+function withKnowledgeFetcher(baseEnv: Record<string, any>): Record<string, any> {
+  if (baseEnv.KnowledgeAgent && !baseEnv.KNOWLEDGE_AGENT) {
+    // Never mutate Cloudflare Workers' module-scoped env object or process.env in place.
+    const wrapped = Object.create(baseEnv) as Record<string, any>;
+    wrapped.KNOWLEDGE_AGENT = createKnowledgeFetcher(baseEnv);
+    return wrapped;
+  }
+  return baseEnv;
+}
+
+// biome-ignore lint/suspicious/noExplicitAny: bindings can come from multiple runtime contexts
 export async function getCloudflareEnv(locals?: any): Promise<Record<string, any>> {
   let envObj: Record<string, any> | undefined;
 
@@ -36,11 +47,7 @@ export async function getCloudflareEnv(locals?: any): Promise<Record<string, any
     }
   }
 
-  const result = envObj || ((process.env || {}) as Record<string, any>);
-  if (result.KnowledgeAgent && !result.KNOWLEDGE_AGENT) {
-    result.KNOWLEDGE_AGENT = createKnowledgeFetcher(result);
-  }
-  return result;
+  return withKnowledgeFetcher(envObj || ((process.env || {}) as Record<string, any>));
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: bindings can come from multiple runtime contexts
@@ -58,9 +65,5 @@ export function getSyncCloudflareEnv(locals?: any): Record<string, any> {
     }
   }
 
-  const result = envObj || ((process.env || {}) as Record<string, any>);
-  if (result.KnowledgeAgent && !result.KNOWLEDGE_AGENT) {
-    result.KNOWLEDGE_AGENT = createKnowledgeFetcher(result);
-  }
-  return result;
+  return withKnowledgeFetcher(envObj || ((process.env || {}) as Record<string, any>));
 }

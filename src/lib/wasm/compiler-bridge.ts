@@ -50,8 +50,27 @@ export class LatexCompilerBridge {
       const durationMs = Math.round(performance.now() - startTime);
 
       if (response.ok) {
+        const contentType = response.headers.get("content-type") || "";
         const buffer = await response.arrayBuffer();
         const pdfData = new Uint8Array(buffer);
+        const isPdfMagic =
+          pdfData.length >= 5 &&
+          pdfData[0] === 0x25 &&
+          pdfData[1] === 0x50 &&
+          pdfData[2] === 0x44 &&
+          pdfData[3] === 0x46 &&
+          pdfData[4] === 0x2d;
+
+        if (!contentType.includes("application/pdf") || !isPdfMagic) {
+          return {
+            success: false,
+            pdfData: null,
+            log: "Compiler did not return a valid PDF (your session may have expired).",
+            error: "Compiler did not return a valid PDF. Please sign in and retry.",
+            durationMs,
+          };
+        }
+
         const log = "LaTeX compiled successfully (pdflatex)";
 
         // Cache result (keep cache size limited to 20 documents)

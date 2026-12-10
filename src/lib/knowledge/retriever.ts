@@ -23,13 +23,8 @@ export function getInternalServiceKey(locals?: any): string {
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: env bindings can come from multiple runtime contexts
-function getKnowledgeBaseUrl(locals: any): string {
-  const env = getSyncCloudflareEnv(locals);
-  return (
-    env?.KNOWLEDGE_AGENT_URL ||
-    process.env.KNOWLEDGE_AGENT_URL ||
-    "https://resume-builder-knowledge-agent.innovatorved.workers.dev"
-  );
+function getKnowledgeBaseUrl(env?: Record<string, any>): string | null {
+  return env?.KNOWLEDGE_AGENT_URL || process.env.KNOWLEDGE_AGENT_URL || null;
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: env bindings can come from multiple runtime contexts
@@ -62,8 +57,11 @@ export async function callKnowledgeAgent(
     }
   }
 
-  // Fallback to public worker URL (e.g. during local dev or fallback)
-  const baseUrl = getKnowledgeBaseUrl(locals);
+  // Only fall back to external HTTP when KNOWLEDGE_AGENT_URL is explicitly configured
+  const baseUrl = getKnowledgeBaseUrl(env);
+  if (!baseUrl) {
+    return null;
+  }
   try {
     const target = new URL(`/users/${encodeURIComponent(userId)}/${cleanSubPath}`, baseUrl);
     return await fetch(target.toString(), optionsWithSecret);

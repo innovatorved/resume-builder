@@ -14,7 +14,7 @@ export async function downloadResumeLatex(data: ResumeData, filename: string = "
   link.href = url;
   // If the resume has a name, use it for the file name, otherwise fallback to "resume.tex"
   const safeName = data.personalInfo?.name
-    ? data.personalInfo.name.toLowerCase().replace(/\\s+/g, "-") + "-resume.tex"
+    ? `${data.personalInfo.name.toLowerCase().trim().replace(/[^a-z0-9_-]+/g, "-")}-resume.tex`
     : filename;
   link.download = safeName;
   document.body.appendChild(link);
@@ -42,7 +42,7 @@ export async function downloadCompiledPdf(data: ResumeData, filename: string = "
   const link = document.createElement("a");
   link.href = url;
   const safeName = data.personalInfo?.name
-    ? data.personalInfo.name.toLowerCase().replace(/\\s+/g, "-") + "-resume.pdf"
+    ? `${data.personalInfo.name.toLowerCase().trim().replace(/[^a-z0-9_-]+/g, "-")}-resume.pdf`
     : filename;
   link.download = safeName;
   document.body.appendChild(link);

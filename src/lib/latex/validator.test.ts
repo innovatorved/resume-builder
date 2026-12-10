@@ -139,4 +139,13 @@ Extra brace} here.
     const errors = validateLatexSyntax(latex);
     expect(errors).toEqual([]);
   });
+
+  it("handles line breaks immediately before closing braces and comments (\\\\} and \\\\%)", () => {
+    const valid = `\\documentclass{article}
+\\begin{document}
+{\\textbf{Line 1\\\\}}
+Line 2\\\\% trailing comment with {unclosed brace in comment
+\\end{document}`;
+    expect(validateLatexSyntax(valid)).toEqual([]);
+  });
 });

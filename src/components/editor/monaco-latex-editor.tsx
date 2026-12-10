@@ -12,8 +12,16 @@ interface MonacoLatexEditorProps {
 export function MonacoLatexEditor({ value, onChange, readOnly = false }: MonacoLatexEditorProps) {
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
   const monacoRef = useRef<Monaco | null>(null);
+  const completionDisposableRef = useRef<{ dispose: () => void } | null>(null);
   const [syntaxIssues, setSyntaxIssues] = useState<SyntaxMarker[]>([]);
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      completionDisposableRef.current?.dispose();
+      completionDisposableRef.current = null;
+    };
+  }, []);
 
   const lineCount = value ? value.split("\n").length : 0;
 
@@ -214,8 +222,9 @@ export function MonacoLatexEditor({ value, onChange, readOnly = false }: MonacoL
 
     monaco.editor.setTheme("latex-theme");
 
-    // Register custom LaTeX snippet completions
-    monaco.languages.registerCompletionItemProvider("latex", {
+    // Register custom LaTeX snippet completions (dispose any previous provider from this instance)
+    completionDisposableRef.current?.dispose();
+    completionDisposableRef.current = monaco.languages.registerCompletionItemProvider("latex", {
       provideCompletionItems: (model: any, position: any) => {
         const word = model.getWordUntilPosition(position);
         const range = {

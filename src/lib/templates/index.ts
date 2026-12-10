@@ -55,29 +55,30 @@ export function generateCleanModern(data: ResumeData): string {
     \\small 
     ${(() => {
       const parts: string[] = [];
+      const sanitizeHrefUrl = (url: string) =>
+        url.replace(/\\/g, "%5C").replace(/%/g, "\\%").replace(/#/g, "\\#").replace(/[{}]/g, "");
       if (personalInfo?.phone?.trim()) parts.push(escapeLatex(personalInfo.phone.trim()));
       if (personalInfo?.email?.trim()) {
-        parts.push(
-          `\\href{mailto:${escapeLatex(personalInfo.email.trim())}}{${escapeLatex(personalInfo.email.trim())}}`
-        );
+        const cleanEmail = personalInfo.email.trim();
+        parts.push(`\\href{mailto:${sanitizeHrefUrl(cleanEmail)}}{${escapeLatex(cleanEmail)}}`);
       }
       if (personalInfo?.linkedin?.trim()) {
         let cleanLi = personalInfo.linkedin.trim().replace(/^https?:\/\//, "");
         if (!cleanLi.startsWith("linkedin.com") && !cleanLi.startsWith("www.linkedin.com")) {
           cleanLi = `linkedin.com/in/${cleanLi}`;
         }
-        parts.push(`\\href{https://${escapeLatex(cleanLi)}}{Linkedin}`);
+        parts.push(`\\href{https://${sanitizeHrefUrl(cleanLi)}}{Linkedin}`);
       }
       if (personalInfo?.github?.trim()) {
         let cleanGh = personalInfo.github.trim().replace(/^https?:\/\//, "");
         if (!cleanGh.startsWith("github.com") && !cleanGh.startsWith("www.github.com")) {
           cleanGh = `github.com/${cleanGh}`;
         }
-        parts.push(`\\href{https://${escapeLatex(cleanGh)}}{Github}`);
+        parts.push(`\\href{https://${sanitizeHrefUrl(cleanGh)}}{Github}`);
       }
       if (personalInfo?.website?.trim()) {
         const cleanWeb = personalInfo.website.trim().replace(/^https?:\/\//, "");
-        parts.push(`\\href{https://${escapeLatex(cleanWeb)}}{Portfolio}`);
+        parts.push(`\\href{https://${sanitizeHrefUrl(cleanWeb)}}{Portfolio}`);
       }
       if (personalInfo?.location?.trim()) parts.push(escapeLatex(personalInfo.location.trim()));
       return parts.join(" \\ $|$ \\ ");

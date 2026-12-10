@@ -1,7 +1,7 @@
 import type { APIRoute } from "astro";
 import { and, eq } from "drizzle-orm";
 import { auth } from "@/lib/auth";
-import { getSyncCloudflareEnv } from "@/lib/cloudflare-env";
+import { getCloudflareEnv } from "@/lib/cloudflare-env";
 import { db } from "@/lib/db";
 import { resume } from "@/lib/db/schema";
 import {
@@ -64,29 +64,34 @@ export const POST: APIRoute = async ({ request, locals }) => {
       });
     }
 
-    // Verify ownership of the resume if it's not a newly assigned ID
+    const ALLOWED_CONTENT_TYPES = new Set([
+      "application/pdf",
+      "application/x-latex",
+      "text/plain",
+      "application/octet-stream",
+    ]);
+    if (!ALLOWED_CONTENT_TYPES.has(contentType)) {
+      return new Response(JSON.stringify({ success: false, error: "Invalid contentType" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
+    // Verify ownership of the resume
     const [existing] = await db
       .select({ id: resume.id })
       .from(resume)
       .where(and(eq(resume.id, resumeId), eq(resume.userId, session.user.id)))
       .limit(1);
 
-    // If resume does not exist yet (creating new resume with first version), allow it only if owned by session
-    // Check if another user owns this resumeId
-    const [otherOwner] = await db
-      .select({ id: resume.id })
-      .from(resume)
-      .where(eq(resume.id, resumeId))
-      .limit(1);
-
-    if (otherOwner && !existing) {
-      return new Response(JSON.stringify({ success: false, error: "Access denied" }), {
-        status: 403,
+    if (!existing) {
+      return new Response(JSON.stringify({ success: false, error: "Resume not found" }), {
+        status: 404,
         headers: { "Content-Type": "application/json" },
       });
     }
 
-    const env = getSyncCloudflareEnv(locals);
+    const env = await getCloudflareEnv(locals);
 
     if (!isR2Configured(env)) {
       return new Response(

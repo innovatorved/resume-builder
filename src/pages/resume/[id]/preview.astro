@@ -5,6 +5,7 @@ import Layout from "@/layouts/Layout.astro";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { resume } from "@/lib/db/schema";
+import { parseResumeData } from "@/lib/utils";
 import type { ResumeData } from "@/types/resume";
 
 const session = await auth.api.getSession({
@@ -37,7 +38,7 @@ if (!found) {
   return Astro.redirect("/");
 }
 
-const rawData = typeof found.data === "string" ? JSON.parse(found.data) : found.data;
+const rawData = parseResumeData(found.data);
 const resumeData = {
   ...found,
   data: rawData as ResumeData,

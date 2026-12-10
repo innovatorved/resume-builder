@@ -67,11 +67,21 @@ export function LatexEditorSplit({ initialResume }: LatexEditorSplitProps) {
   const isResizingRef = useRef<boolean>(false);
   const exportMenuRef = useRef<HTMLDivElement>(null);
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoSaveAbortRef = useRef<AbortController | null>(null);
+  const autoSaveSeqRef = useRef<number>(0);
   const latexSourceRef = useRef(latexSource);
+  const compiledLatexRef = useRef<string | null>(null);
 
   useEffect(() => {
     latexSourceRef.current = latexSource;
   }, [latexSource]);
+
+  useEffect(() => {
+    return () => {
+      if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+      autoSaveAbortRef.current?.abort();
+    };
+  }, []);
 
   // Debounced auto-save function to persist drafts in real time
   const triggerAutoSave = useCallback(
@@ -79,12 +89,18 @@ export function LatexEditorSplit({ initialResume }: LatexEditorSplitProps) {
       setAutoSaveStatus("unsaved");
       if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
 
+      const seq = ++autoSaveSeqRef.current;
+
       autoSaveTimerRef.current = setTimeout(async () => {
+        autoSaveAbortRef.current?.abort();
+        const controller = new AbortController();
+        autoSaveAbortRef.current = controller;
         setAutoSaveStatus("saving");
         try {
           const response = await fetch(`/api/resumes/${initialResume.id}`, {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
+            signal: controller.signal,
             body: JSON.stringify({
               id: initialResume.id,
               name: newName.trim() || initialResume.name,
@@ -92,6 +108,7 @@ export function LatexEditorSplit({ initialResume }: LatexEditorSplitProps) {
               rawLatex: newSource,
             }),
           });
+          if (seq !== autoSaveSeqRef.current) return;
           if (response.ok) {
             setAutoSaveStatus("saved");
           } else {
@@ -100,6 +117,8 @@ export function LatexEditorSplit({ initialResume }: LatexEditorSplitProps) {
             setAutoSaveStatus("unsaved");
           }
         } catch (err) {
+          if (err instanceof Error && err.name === "AbortError") return;
+          if (seq !== autoSaveSeqRef.current) return;
           console.warn("[AutoSave] Failed to save draft:", err);
           setAutoSaveStatus("unsaved");
         }
@@ -119,6 +138,7 @@ export function LatexEditorSplit({ initialResume }: LatexEditorSplitProps) {
 
       if (result.success && result.pdfData) {
         setPdfData(result.pdfData);
+        compiledLatexRef.current = source;
         setCompileError(undefined);
       } else {
         setCompileError(result.error || result.log || "Compilation failed");
@@ -136,6 +156,7 @@ export function LatexEditorSplit({ initialResume }: LatexEditorSplitProps) {
 
   // Handle Monaco code edit
   const handleLatexChange = (newCode: string) => {
+    latexSourceRef.current = newCode;
     setLatexSource(newCode);
     runCompile(newCode);
     triggerAutoSave(newCode, structuredData, resumeName);
@@ -143,6 +164,7 @@ export function LatexEditorSplit({ initialResume }: LatexEditorSplitProps) {
 
   // Handle AI Copilot directly modifying the LaTeX source
   const handleApplyAiLatex = (newLatex: string, _summary: string) => {
+    latexSourceRef.current = newLatex;
     setLatexSource(newLatex);
     runCompile(newLatex);
     triggerAutoSave(newLatex, structuredData, resumeName);
@@ -167,6 +189,7 @@ export function LatexEditorSplit({ initialResume }: LatexEditorSplitProps) {
         ? generateCleanModern(nextData)
         : latexSourceRef.current;
 
+    latexSourceRef.current = nextLatex;
     setLatexSource(nextLatex);
     runCompile(nextLatex);
     triggerAutoSave(nextLatex, nextData, resumeName);
@@ -179,12 +202,34 @@ export function LatexEditorSplit({ initialResume }: LatexEditorSplitProps) {
   };
 
   // Save Version
-  const handleSaveVersion = async (summary?: string) => {
+  const handleSaveVersion = async (summary?: string, explicitLatex?: string) => {
     setIsSaving(true);
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    autoSaveSeqRef.current++;
+    autoSaveAbortRef.current?.abort();
 
     try {
-      if (!pdfData) {
-        throw new Error("Wait for the resume to compile successfully before saving.");
+      const source = explicitLatex ?? latexSourceRef.current;
+      let bytesToUpload = compiledLatexRef.current === source ? pdfData : null;
+
+      if (!bytesToUpload) {
+        setIsCompiling(true);
+        const compileResult = await latexCompiler.compile(source);
+        setIsCompiling(false);
+        setCompileDurationMs(compileResult.durationMs);
+        if (!compileResult.success || !compileResult.pdfData) {
+          setCompileError(compileResult.error || compileResult.log || "Compilation failed");
+          throw new Error(
+            compileResult.error || "Fix LaTeX compilation errors before saving a version."
+          );
+        }
+        bytesToUpload = compileResult.pdfData;
+        setPdfData(bytesToUpload);
+        compiledLatexRef.current = source;
+        setCompileError(undefined);
       }
 
       const versionTempId = crypto.randomUUID();
@@ -227,13 +272,12 @@ export function LatexEditorSplit({ initialResume }: LatexEditorSplitProps) {
         return signData.data.key as string;
       };
 
-      const source = latexSourceRef.current;
       const sourceKey = await uploadToR2("source", "application/x-latex", "tex", source);
       const pdfKey = await uploadToR2(
         "pdf",
         "application/pdf",
         "pdf",
-        new Blob([pdfData as BlobPart], { type: "application/pdf" })
+        new Blob([bytesToUpload as BlobPart], { type: "application/pdf" })
       );
 
       // Commit only after both R2 objects exist.
@@ -273,6 +317,7 @@ export function LatexEditorSplit({ initialResume }: LatexEditorSplitProps) {
       });
 
       setCurrentVersionId(versionData.data.id);
+      setAutoSaveStatus("saved");
       toast({
         title: "Version Saved",
         description: `Version ${versionData.data.versionNumber} saved to version history.`,
@@ -288,12 +333,13 @@ export function LatexEditorSplit({ initialResume }: LatexEditorSplitProps) {
     }
   };
 
-  // Download PDF locally (compiles on demand if preview bytes are not ready yet)
+  // Download PDF locally (compiles on demand if preview bytes are missing or stale)
   const handleDownloadPdf = async () => {
-    let bytes = pdfData;
+    const currentSource = latexSourceRef.current;
+    let bytes = compiledLatexRef.current === currentSource ? pdfData : null;
     if (!bytes) {
       setIsCompiling(true);
-      const result = await latexCompiler.compile(latexSourceRef.current);
+      const result = await latexCompiler.compile(currentSource);
       setIsCompiling(false);
       setCompileDurationMs(result.durationMs);
       if (!result.success || !result.pdfData) {
@@ -307,6 +353,7 @@ export function LatexEditorSplit({ initialResume }: LatexEditorSplitProps) {
       }
       bytes = result.pdfData;
       setPdfData(bytes);
+      compiledLatexRef.current = currentSource;
       setCompileError(undefined);
     }
 

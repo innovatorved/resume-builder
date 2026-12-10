@@ -102,6 +102,31 @@ export const POST: APIRoute = async ({ request, locals }) => {
       );
     }
 
+    const expectedSourcePrefix = `resumes/${session.user.id}/${resumeId}/source/`;
+    if (typeof sourceKey !== "string" || !sourceKey.startsWith(expectedSourcePrefix)) {
+      return new Response(JSON.stringify({ success: false, error: "Invalid sourceKey prefix" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
+    if (pdfKey !== undefined && pdfKey !== null) {
+      const expectedPdfPrefix = `resumes/${session.user.id}/${resumeId}/pdf/`;
+      if (typeof pdfKey !== "string" || !pdfKey.startsWith(expectedPdfPrefix)) {
+        return new Response(JSON.stringify({ success: false, error: "Invalid pdfKey prefix" }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+    }
+
+    if (typeof rawLatex === "string" && rawLatex.length > 500_000) {
+      return new Response(
+        JSON.stringify({ success: false, error: "LaTeX source exceeds 500 KB limit" }),
+        { status: 413, headers: { "Content-Type": "application/json" } }
+      );
+    }
+
     // Verify ownership
     const [ownedResume] = await db
       .select()

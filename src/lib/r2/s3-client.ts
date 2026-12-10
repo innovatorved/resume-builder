@@ -1,6 +1,11 @@
-import { S3Client } from "@aws-sdk/client-s3";
+import { AwsClient } from "aws4fetch";
 
-export function getR2Client(env?: Record<string, string | undefined>) {
+export interface R2ClientBundle {
+  client: AwsClient;
+  endpoint: string;
+}
+
+export function getR2Client(env?: Record<string, string | undefined>): R2ClientBundle {
   const accountId =
     env?.R2_ACCOUNT_ID ||
     process.env.R2_ACCOUNT_ID ||
@@ -20,12 +25,13 @@ export function getR2Client(env?: Record<string, string | undefined>) {
     );
   }
 
-  return new S3Client({
-    region: "auto",
-    endpoint: `https://${accountId}.r2.cloudflarestorage.com`,
-    credentials: {
+  return {
+    client: new AwsClient({
       accessKeyId,
       secretAccessKey,
-    },
-  });
+      region: "auto",
+      service: "s3",
+    }),
+    endpoint: `https://${accountId}.r2.cloudflarestorage.com`,
+  };
 }

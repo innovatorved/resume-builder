@@ -13,6 +13,32 @@ export const text = (value: unknown) =>
     .replace(/\0/g, "")
     .slice(0, 2_000_000);
 
+async function safeFetchExternal(
+  url: string,
+  init: RequestInit = {},
+  maxRedirects = 5
+): Promise<Response> {
+  let currentUrl = url;
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    if (!isPublicHttpsUrl(currentUrl)) {
+      throw new Error("Only public HTTPS URLs are allowed");
+    }
+    const response = await fetch(currentUrl, { ...init, redirect: "manual" });
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get("location");
+      if (!location) return response;
+      const nextUrl = new URL(location, currentUrl).toString();
+      if (!isPublicHttpsUrl(nextUrl)) {
+        throw new Error("Redirect target is not an allowed public HTTPS URL");
+      }
+      currentUrl = nextUrl;
+      continue;
+    }
+    return response;
+  }
+  throw new Error("Too many redirects");
+}
+
 export async function sha256(value: string) {
   return [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))]
     .map((b) => b.toString(16).padStart(2, "0"))
@@ -86,7 +112,7 @@ export async function fetchRendered(env: Env, url: string) {
     // Graceful fallback for non-LinkedIn sites: try standard HTTP fetch with desktop browser headers
     if (!url.includes("linkedin.com")) {
       try {
-        const direct = await fetch(url, {
+        const direct = await safeFetchExternal(url, {
           headers: {
             "User-Agent":
               "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
@@ -258,12 +284,12 @@ export async function fetchLinkedinAndPortfolio(
       `https://${handle}.dev`,
       `https://${handle}.github.io`,
       `https://${handle}.com`,
-    ].filter((s): s is string => Boolean(s && s.startsWith("http")));
+    ].filter((s): s is string => Boolean(s && isPublicHttpsUrl(s)));
 
     for (const site of sitesToTry) {
       try {
         await log("fetching", `Scanning connected professional portfolio: ${site}...`);
-        const siteRes = await fetch(site, {
+        const siteRes = await safeFetchExternal(site, {
           headers: {
             "User-Agent":
               "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
@@ -284,7 +310,7 @@ export async function fetchLinkedinAndPortfolio(
             // Also check for dedicated /about or /resume page
             const baseSite = site.replace(/\/$/, "");
             try {
-              const aboutRes = await fetch(`${baseSite}/about`, {
+              const aboutRes = await safeFetchExternal(`${baseSite}/about`, {
                 headers: { "User-Agent": "resume-builder-knowledge-agent" },
               });
               if (aboutRes.ok) {
@@ -387,7 +413,7 @@ export async function fetchSinglePage(
 ): Promise<string> {
   await log("fetching", `Attempting direct fetch for single page: ${url}`);
   try {
-    const res = await fetch(url, {
+    const res = await safeFetchExternal(url, {
       headers: {
         "User-Agent":
           "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
@@ -438,7 +464,7 @@ export async function fetchPortfolio(
 
   for (const sitemapUrl of sitemapCandidates) {
     try {
-      const smRes = await fetch(sitemapUrl, {
+      const smRes = await safeFetchExternal(sitemapUrl, {
         headers: {
           "User-Agent": "resume-builder-knowledge-agent",
           Accept: "application/xml,text/xml,*/*",
@@ -471,7 +497,7 @@ export async function fetchPortfolio(
   // 2. Fetch root page to extract in-page navigation links
   let rootHtml = "";
   try {
-    const rootRes = await fetch(targetUrl, {
+    const rootRes = await safeFetchExternal(targetUrl, {
       headers: {
         "User-Agent":
           "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
@@ -555,7 +581,7 @@ export async function fetchPortfolio(
       if (pageUrl === targetUrl && rootHtml) {
         html = rootHtml;
       } else {
-        const res = await fetch(pageUrl, {
+        const res = await safeFetchExternal(pageUrl, {
           headers: {
             "User-Agent":
               "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",

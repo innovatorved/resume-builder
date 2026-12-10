@@ -23,6 +23,9 @@ export const onRequest = defineMiddleware(async (context, next) => {
     }
 
     if (!session && !isPublicRoute) {
+      if (pathname.startsWith("/api/")) {
+        return Response.json({ success: false, error: "Unauthorized" }, { status: 401 });
+      }
       return context.redirect("/login");
     }
 
@@ -32,6 +35,9 @@ export const onRequest = defineMiddleware(async (context, next) => {
   } catch (error) {
     console.error("[MIDDLEWARE] Error checking session:", error);
     if (!isPublicRoute) {
+      if (pathname.startsWith("/api/")) {
+        return Response.json({ success: false, error: "Unauthorized" }, { status: 401 });
+      }
       return context.redirect("/login");
     }
   }

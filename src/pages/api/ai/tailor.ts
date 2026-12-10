@@ -2,10 +2,11 @@ import type { APIRoute } from "astro";
 import { and, eq } from "drizzle-orm";
 import { getGeminiClient, isGeminiConfigured } from "@/lib/ai/gemini-client";
 import { auth } from "@/lib/auth";
-import { getSyncCloudflareEnv } from "@/lib/cloudflare-env";
+import { getCloudflareEnv } from "@/lib/cloudflare-env";
 import { db } from "@/lib/db";
 import { aiGeneration, jobPost, resume } from "@/lib/db/schema";
 import { fetchUserProfile, searchKnowledgeEvidence } from "@/lib/knowledge/retriever";
+import { cleanJsonText, parseResumeData } from "@/lib/utils";
 
 export const POST: APIRoute = async ({ request, locals }) => {
   try {
@@ -40,6 +41,11 @@ export const POST: APIRoute = async ({ request, locals }) => {
       );
     }
 
+    const safeCompany =
+      typeof company === "string" && company.trim() ? company.trim().slice(0, 200) : null;
+    const safeRole =
+      typeof role === "string" && role.trim() ? role.trim().slice(0, 200) : "Target Role";
+
     const [found] = await db
       .select()
       .from(resume)
@@ -50,7 +56,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       return Response.json({ success: false, error: "Resume not found" }, { status: 404 });
     }
 
-    const env = getSyncCloudflareEnv(locals);
+    const env = await getCloudflareEnv(locals);
     if (!isGeminiConfigured(locals) && !isGeminiConfigured(env)) {
       return Response.json(
         {
@@ -62,7 +68,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       );
     }
 
-    const currentResume = typeof found.data === "string" ? JSON.parse(found.data) : found.data;
+    const currentResume = parseResumeData(found.data);
     const [{ profileMarkdown }, chunks] = await Promise.all([
       fetchUserProfile(locals, session.user.id),
       searchKnowledgeEvidence(locals, session.user.id, jobDescription.trim()),
@@ -117,8 +123,8 @@ ${evidence.length ? evidence.map((item) => `[${item.id}] ${item.key}\n${item.tex
 
 Target job description:
 """
-Company: ${company || "Not specified"}
-Role: ${role || "Target Role"}
+Company: ${safeCompany || "Not specified"}
+Role: ${safeRole}
 ${jobDescription}
 """
 
@@ -149,7 +155,7 @@ Create a preview only. Return:
       citations?: Array<{ id: string; key: string }>;
     } = {};
     try {
-      parsed = JSON.parse(contentText);
+      parsed = JSON.parse(cleanJsonText(contentText));
     } catch {
       throw new Error("Failed to parse structured response from AI");
     }
@@ -177,22 +183,24 @@ Create a preview only. Return:
     const jobPostId = crypto.randomUUID();
     const now = new Date();
 
+    const matchedRequirements = Array.isArray(parsed.alignmentAnalysis?.matchedRequirements)
+      ? (parsed.alignmentAnalysis?.matchedRequirements as Array<{ requirement?: string }>)
+          .map((item) => (typeof item?.requirement === "string" ? item.requirement : null))
+          .filter((req): req is string => Boolean(req))
+      : null;
+
     try {
       await db.insert(jobPost).values({
         id: jobPostId,
         userId: session.user.id,
         resumeId,
-        title: role || "Target Role",
-        company: company || null,
+        title: safeRole,
+        company: safeCompany,
         rawText: jobDescription,
         parsedRequirementsJson: parsed.alignmentAnalysis ?? null,
-        targetKeywords:
-          (parsed.alignmentAnalysis?.matchingKeywords as
-            | Record<string, unknown>
-            | unknown[]
-            | null) ?? null,
+        targetKeywords: matchedRequirements,
         createdAt: now,
-      } as any);
+      });
 
       await db.insert(aiGeneration).values({
         id: crypto.randomUUID(),
@@ -200,7 +208,7 @@ Create a preview only. Return:
         resumeId,
         jobPostId,
         kind: "tailor",
-        promptSummary: `Tailor for ${company || "company"} - ${role || "role"}`,
+        promptSummary: `Tailor for ${safeCompany || "company"} - ${safeRole}`,
         model: "gemini-2.5-flash",
         createdAt: now,
       });

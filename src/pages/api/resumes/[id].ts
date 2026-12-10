@@ -121,11 +121,18 @@ export const PUT: APIRoute = async ({ params, request }) => {
           })
           .where(eq(resumeVersion.id, existing.currentVersionId));
       } else {
+        const [latestVer] = await db
+          .select({ versionNumber: resumeVersion.versionNumber })
+          .from(resumeVersion)
+          .where(eq(resumeVersion.resumeId, existing.id))
+          .orderBy(desc(resumeVersion.versionNumber))
+          .limit(1);
+        const nextVersionNumber = (latestVer?.versionNumber || 0) + 1;
         const vId = crypto.randomUUID();
         await db.insert(resumeVersion).values({
           id: vId,
           resumeId: existing.id,
-          versionNumber: 1,
+          versionNumber: nextVersionNumber,
           sourceKey: `resumes/${session.user.id}/${existing.id}/source/${vId}.tex`,
           pdfKey: null,
           structuredData: (updateValues.data || parseResumeData(existing.data)) as ResumeData,

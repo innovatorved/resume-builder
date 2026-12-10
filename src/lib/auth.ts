@@ -5,7 +5,20 @@ import { db } from "@/lib/db";
 import * as schema from "@/lib/db/schema";
 
 async function ssoFetch(url: string | URL, init?: RequestInit): Promise<Response> {
-  const ssoService = (globalThis as any).__SSO_SERVICE__ || (process.env as any).SSO_SERVICE;
+  let ssoService: Fetcher | undefined;
+  try {
+    const mod = await import("cloudflare:workers");
+    ssoService = (mod?.env as Record<string, unknown> | undefined)?.SSO_SERVICE as
+      | Fetcher
+      | undefined;
+  } catch {
+    // Not in workerd runtime
+  }
+  if (!ssoService) {
+    ssoService =
+      (globalThis as unknown as Record<string, Fetcher | undefined>).__SSO_SERVICE__ ||
+      (process.env as unknown as Record<string, Fetcher | undefined>).SSO_SERVICE;
+  }
   if (ssoService && typeof ssoService.fetch === "function") {
     console.log("[SSO ssoFetch] Calling via Cloudflare Service Binding:", url.toString());
     return ssoService.fetch(url.toString(), init);
@@ -90,8 +103,7 @@ function initAuth() {
       errorURL: `${baseURL}/auth/error`,
     },
     emailAndPassword: {
-      enabled: true,
-      requireEmailVerification: false,
+      enabled: false,
     },
     session: {
       expiresIn: 60 * 60 * 24 * 7, // 7 days

@@ -13,6 +13,14 @@ export interface SyntaxMarker {
  * 2. Unbalanced environments (\begin{env} without \end{env})
  * 3. Unescaped special characters in plain text (% outside comment, & outside tabular/align, etc.)
  */
+function isEscaped(line: string, index: number): boolean {
+  let backslashes = 0;
+  for (let i = index - 1; i >= 0 && line[i] === "\\"; i--) {
+    backslashes++;
+  }
+  return backslashes % 2 === 1;
+}
+
 export function validateLatexSyntax(source: string): SyntaxMarker[] {
   const markers: SyntaxMarker[] = [];
   const lines = source.split("\n");
@@ -27,7 +35,7 @@ export function validateLatexSyntax(source: string): SyntaxMarker[] {
     // Strip comments (% to end of line, unless escaped as \%)
     let commentStart = -1;
     for (let i = 0; i < line.length; i++) {
-      if (line[i] === "%" && (i === 0 || line[i - 1] !== "\\")) {
+      if (line[i] === "%" && !isEscaped(line, i)) {
         commentStart = i;
         break;
       }
@@ -78,11 +86,11 @@ export function validateLatexSyntax(source: string): SyntaxMarker[] {
     // Check braces balance per character (ignoring escaped \{ and \})
     for (let colIndex = 0; colIndex < codePart.length; colIndex++) {
       const char = codePart[colIndex];
-      const prevChar = colIndex > 0 ? codePart[colIndex - 1] : "";
+      const escaped = isEscaped(codePart, colIndex);
 
-      if (char === "{" && prevChar !== "\\") {
+      if (char === "{" && !escaped) {
         braceStack.push({ line: lineNum, col: colIndex + 1 });
-      } else if (char === "}" && prevChar !== "\\") {
+      } else if (char === "}" && !escaped) {
         if (braceStack.length === 0) {
           markers.push({
             startLineNumber: lineNum,

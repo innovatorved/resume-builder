@@ -26,7 +26,7 @@ interface PrismAiBarProps {
   currentLatex: string;
   resumeId: string;
   onApplyUpdatedLatex: (newLatex: string, summary: string) => void;
-  onSaveVersion: (summary?: string) => Promise<void>;
+  onSaveVersion: (summary?: string, explicitLatex?: string) => Promise<void>;
   hasCompileError?: boolean;
 }
 
@@ -106,6 +106,7 @@ export function PrismAiBar({
     setErrorMessage(null);
     setIsLoading(true);
 
+    const priorHistory = messages.map(({ role, content }) => ({ role, content }));
     const userMsg: Message = { id: crypto.randomUUID(), role: "user", content: query };
     const newMessages: Message[] = [...messages, userMsg];
     setMessages(newMessages);
@@ -118,7 +119,7 @@ export function PrismAiBar({
           resumeId,
           message: query,
           currentLatex,
-          conversationHistory: newMessages.map(({ role, content }) => ({ role, content })),
+          conversationHistory: priorHistory,
         }),
       });
 
@@ -201,11 +202,12 @@ export function PrismAiBar({
 
   const handleApplyTailor = async () => {
     if (!tailorPreview?.tailoredLatex) return;
+    const tailoredLatex = tailorPreview.tailoredLatex;
     const summary = tailorPreview.alignmentAnalysis.summaryOfChanges || "Applied tailored resume";
     setLastUndoLatex(currentLatex);
-    onApplyUpdatedLatex(tailorPreview.tailoredLatex, summary);
+    onApplyUpdatedLatex(tailoredLatex, summary);
     setTailorPreview(null);
-    await onSaveVersion(summary);
+    await onSaveVersion(summary, tailoredLatex);
   };
 
   return (

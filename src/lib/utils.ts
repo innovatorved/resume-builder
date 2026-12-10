@@ -25,16 +25,40 @@ export function cleanJsonText(raw: string): string {
   return text;
 }
 
+const EMPTY_RESUME_DATA: ResumeData = {
+  personalInfo: {
+    name: "",
+    title: "",
+    phone: "",
+    email: "",
+    linkedin: "",
+    location: "",
+  },
+  summary: "",
+  experience: [],
+  education: [],
+  skills: [],
+  certifications: [],
+  projects: [],
+  languages: [],
+};
+
 /**
  * Safely parses stored resume JSON data whether returned as a string or pre-parsed object.
  */
 export function parseResumeData(data: unknown): ResumeData {
   if (typeof data === "string") {
     try {
-      return JSON.parse(data) as ResumeData;
+      const parsed = JSON.parse(data);
+      if (parsed && typeof parsed === "object") {
+        return parsed as ResumeData;
+      }
     } catch {
-      return data as unknown as ResumeData;
+      return { ...EMPTY_RESUME_DATA, personalInfo: { ...EMPTY_RESUME_DATA.personalInfo } };
     }
   }
-  return data as ResumeData;
+  if (data && typeof data === "object") {
+    return data as ResumeData;
+  }
+  return { ...EMPTY_RESUME_DATA, personalInfo: { ...EMPTY_RESUME_DATA.personalInfo } };
 }
