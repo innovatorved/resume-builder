@@ -1,10 +1,14 @@
 import type { APIRoute } from "astro";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { auth } from "@/lib/auth";
 import { getCloudflareEnv } from "@/lib/cloudflare-env";
 import { db } from "@/lib/db";
 import { resume, resumeVersion } from "@/lib/db/schema";
+import { sha256Hex } from "@/lib/latex/hash";
+import { deleteR2Object } from "@/lib/r2/presigned";
 import type { ResumeData } from "@/types/resume";
+
+const MAX_VERSIONS_PER_RESUME = 5;
 
 export const GET: APIRoute = async ({ request }) => {
   try {
@@ -143,6 +147,10 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
     const versionId = crypto.randomUUID();
     const now = new Date();
+    const sourceHash =
+      pdfKey && typeof rawLatex === "string" && rawLatex.length > 0
+        ? await sha256Hex(rawLatex)
+        : null;
 
     const nextVersionNumber = await db.transaction(async (tx) => {
       const [latestVersion] = await tx
@@ -160,6 +168,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
         versionNumber,
         sourceKey,
         pdfKey: pdfKey || null,
+        sourceHash,
         structuredData: structuredData as ResumeData,
         rawLatex: rawLatex || null,
         isLatexCustom: Boolean(isLatexCustom),
@@ -180,6 +189,32 @@ export const POST: APIRoute = async ({ request, locals }) => {
     });
 
     const env = await getCloudflareEnv(locals);
+
+    // Prune older versions beyond MAX_VERSIONS_PER_RESUME and clean up their R2 objects
+    const allVersions = await db
+      .select({
+        id: resumeVersion.id,
+        sourceKey: resumeVersion.sourceKey,
+        pdfKey: resumeVersion.pdfKey,
+      })
+      .from(resumeVersion)
+      .where(eq(resumeVersion.resumeId, resumeId))
+      .orderBy(desc(resumeVersion.versionNumber));
+
+    const excessVersions = allVersions.slice(MAX_VERSIONS_PER_RESUME);
+    if (excessVersions.length > 0) {
+      const excessIds = excessVersions.map((v) => v.id);
+      await db.delete(resumeVersion).where(inArray(resumeVersion.id, excessIds));
+      await Promise.allSettled(
+        excessVersions
+          .filter((v) => Boolean(v.pdfKey))
+          .flatMap((v) => [
+            deleteR2Object(v.sourceKey, env),
+            deleteR2Object(v.pdfKey, env),
+          ])
+      );
+    }
+
     const knowledgeService = env.KNOWLEDGE_AGENT;
     if (knowledgeService) {
       const target = new URL(

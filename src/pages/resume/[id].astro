@@ -5,6 +5,7 @@ import Layout from "@/layouts/Layout.astro";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { resume, resumeVersion } from "@/lib/db/schema";
+import { sha256Hex } from "@/lib/latex/hash";
 import { parseResumeData } from "@/lib/utils";
 import type { ResumeData } from "@/types/resume";
 
@@ -50,6 +51,7 @@ let initialResume: {
   createdAt: Date;
   updatedAt: Date;
   rawLatex: string | null;
+  hasCachedPdf?: boolean;
 } | null = null;
 
 if (!isNewResume) {
@@ -73,7 +75,14 @@ if (!isNewResume) {
 
   // Fetch the version snapshot by currentVersionId first, then fallback to latest by number
   let latestVersion:
-    | { id: string; versionNumber: number; rawLatex: string | null; structuredData: unknown }
+    | {
+        id: string;
+        versionNumber: number;
+        rawLatex: string | null;
+        pdfKey: string | null;
+        sourceHash: string | null;
+        structuredData: unknown;
+      }
     | undefined;
 
   if (found.currentVersionId) {
@@ -82,6 +91,8 @@ if (!isNewResume) {
         id: resumeVersion.id,
         versionNumber: resumeVersion.versionNumber,
         rawLatex: resumeVersion.rawLatex,
+        pdfKey: resumeVersion.pdfKey,
+        sourceHash: resumeVersion.sourceHash,
         structuredData: resumeVersion.structuredData,
       })
       .from(resumeVersion)
@@ -96,6 +107,8 @@ if (!isNewResume) {
         id: resumeVersion.id,
         versionNumber: resumeVersion.versionNumber,
         rawLatex: resumeVersion.rawLatex,
+        pdfKey: resumeVersion.pdfKey,
+        sourceHash: resumeVersion.sourceHash,
         structuredData: resumeVersion.structuredData,
       })
       .from(resumeVersion)
@@ -106,11 +119,20 @@ if (!isNewResume) {
   }
 
   const rawData = parseResumeData(found.data);
+  const currentRawLatex = latestVersion?.rawLatex || null;
+  const hasCachedPdf = Boolean(
+    latestVersion?.pdfKey &&
+      latestVersion?.sourceHash &&
+      currentRawLatex &&
+      (await sha256Hex(currentRawLatex)) === latestVersion.sourceHash
+  );
+
   initialResume = {
     ...found,
     data: (rawData || DEFAULT_RESUME) as ResumeData,
-    rawLatex: latestVersion?.rawLatex || null,
+    rawLatex: currentRawLatex,
     currentVersionId: latestVersion?.id || found.currentVersionId,
+    hasCachedPdf,
   };
 }
 ---

@@ -113,11 +113,19 @@ export const PUT: APIRoute = async ({ params, request }) => {
     // Also persist rawLatex to the current version if supplied
     if (typeof body.rawLatex === "string") {
       if (existing.currentVersionId) {
+        const [currentVer] = await db
+          .select({ rawLatex: resumeVersion.rawLatex })
+          .from(resumeVersion)
+          .where(eq(resumeVersion.id, existing.currentVersionId))
+          .limit(1);
+
+        const sourceChanged = currentVer?.rawLatex !== body.rawLatex;
         await db
           .update(resumeVersion)
           .set({
             rawLatex: body.rawLatex,
             structuredData: (updateValues.data || parseResumeData(existing.data)) as ResumeData,
+            ...(sourceChanged ? { pdfKey: null, sourceHash: null } : {}),
           })
           .where(eq(resumeVersion.id, existing.currentVersionId));
       } else {

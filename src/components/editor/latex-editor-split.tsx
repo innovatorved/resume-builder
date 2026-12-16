@@ -31,6 +31,7 @@ interface LatexEditorSplitProps {
     templateId?: string | null;
     currentVersionId?: string | null;
     rawLatex?: string | null;
+    hasCachedPdf?: boolean;
   };
 }
 
@@ -62,6 +63,9 @@ export function LatexEditorSplit({ initialResume }: LatexEditorSplitProps) {
   const [showTourModal, setShowTourModal] = useState<boolean>(false);
   const [exportMenuOpen, setExportMenuOpen] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [isSavedPdfFresh, setIsSavedPdfFresh] = useState<boolean>(
+    Boolean(initialResume.hasCachedPdf)
+  );
   const [autoSaveStatus, setAutoSaveStatus] = useState<"saved" | "saving" | "unsaved">("saved");
 
   const isResizingRef = useRef<boolean>(false);
@@ -146,18 +150,60 @@ export function LatexEditorSplit({ initialResume }: LatexEditorSplitProps) {
     });
   }, []);
 
-  // Compile once on mount (subsequent edits trigger runCompile directly)
+  // Load cached PDF from R2 if source hash matches, otherwise compile once on mount
   const initialCompileRef = useRef(false);
   useEffect(() => {
     if (initialCompileRef.current) return;
     initialCompileRef.current = true;
-    runCompile(latexSourceRef.current);
-  }, [runCompile]);
+
+    const loadCachedOrCompile = async () => {
+      if (initialResume.hasCachedPdf && initialResume.currentVersionId) {
+        setIsCompiling(true);
+        try {
+          const signRes = await fetch(
+            `/api/files/download?versionId=${encodeURIComponent(initialResume.currentVersionId)}&fileType=pdf&disposition=inline&expiresIn=300&redirect=false`
+          );
+          const signJson = (await signRes.json().catch(() => ({}))) as {
+            success?: boolean;
+            data?: { downloadUrl?: string };
+          };
+          if (signRes.ok && signJson.success && signJson.data?.downloadUrl) {
+            const pdfRes = await fetch(signJson.data.downloadUrl);
+            if (pdfRes.ok) {
+              const bytes = new Uint8Array(await pdfRes.arrayBuffer());
+              const isPdf =
+                bytes.byteLength >= 5 &&
+                bytes[0] === 0x25 &&
+                bytes[1] === 0x50 &&
+                bytes[2] === 0x44 &&
+                bytes[3] === 0x46 &&
+                bytes[4] === 0x2d;
+              if (isPdf) {
+                setPdfData(bytes);
+                compiledLatexRef.current = latexSourceRef.current;
+                setCompileError(undefined);
+                setIsCompiling(false);
+                return;
+              }
+            }
+          }
+        } catch {
+          // Fall back to compiling if cached R2 fetch fails
+        }
+        setIsCompiling(false);
+      }
+
+      runCompile(latexSourceRef.current);
+    };
+
+    void loadCachedOrCompile();
+  }, [initialResume.currentVersionId, initialResume.hasCachedPdf, runCompile]);
 
   // Handle Monaco code edit
   const handleLatexChange = (newCode: string) => {
     latexSourceRef.current = newCode;
     setLatexSource(newCode);
+    setIsSavedPdfFresh(false);
     runCompile(newCode);
     triggerAutoSave(newCode, structuredData, resumeName);
   };
@@ -166,6 +212,7 @@ export function LatexEditorSplit({ initialResume }: LatexEditorSplitProps) {
   const handleApplyAiLatex = (newLatex: string, _summary: string) => {
     latexSourceRef.current = newLatex;
     setLatexSource(newLatex);
+    setIsSavedPdfFresh(false);
     runCompile(newLatex);
     triggerAutoSave(newLatex, structuredData, resumeName);
 
@@ -191,6 +238,7 @@ export function LatexEditorSplit({ initialResume }: LatexEditorSplitProps) {
 
     latexSourceRef.current = nextLatex;
     setLatexSource(nextLatex);
+    setIsSavedPdfFresh(false);
     runCompile(nextLatex);
     triggerAutoSave(nextLatex, nextData, resumeName);
     setCurrentVersionId(ver.id);
@@ -203,6 +251,16 @@ export function LatexEditorSplit({ initialResume }: LatexEditorSplitProps) {
 
   // Save Version
   const handleSaveVersion = async (summary?: string, explicitLatex?: string) => {
+    const source = explicitLatex ?? latexSourceRef.current;
+    if (isSavedPdfFresh && currentVersionId && !explicitLatex && !summary) {
+      setAutoSaveStatus("saved");
+      toast({
+        title: "Already up to date",
+        description: "No changes since the last saved PDF version.",
+      });
+      return;
+    }
+
     setIsSaving(true);
     if (autoSaveTimerRef.current) {
       clearTimeout(autoSaveTimerRef.current);
@@ -212,7 +270,6 @@ export function LatexEditorSplit({ initialResume }: LatexEditorSplitProps) {
     autoSaveAbortRef.current?.abort();
 
     try {
-      const source = explicitLatex ?? latexSourceRef.current;
       let bytesToUpload = compiledLatexRef.current === source ? pdfData : null;
 
       if (!bytesToUpload) {
@@ -317,6 +374,7 @@ export function LatexEditorSplit({ initialResume }: LatexEditorSplitProps) {
       });
 
       setCurrentVersionId(versionData.data.id);
+      setIsSavedPdfFresh(true);
       setAutoSaveStatus("saved");
       toast({
         title: "Version Saved",

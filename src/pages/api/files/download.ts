@@ -23,6 +23,11 @@ export const GET: APIRoute = async ({ request, locals }) => {
     const versionId = url.searchParams.get("versionId");
     const resumeId = url.searchParams.get("resumeId");
     const fileType = url.searchParams.get("fileType") || "pdf"; // pdf | source
+    const disposition = url.searchParams.get("disposition") === "inline" ? "inline" : "attachment";
+    const rawExpires = Number(url.searchParams.get("expiresIn"));
+    const expiresInSeconds = Number.isFinite(rawExpires)
+      ? Math.max(60, Math.min(3600, Math.floor(rawExpires)))
+      : 120;
     const redirect = url.searchParams.get("redirect") !== "false";
 
     if (!versionId && !resumeId) {
@@ -128,6 +133,9 @@ export const GET: APIRoute = async ({ request, locals }) => {
     const downloadUrl = await createPresignedDownloadUrl({
       key,
       filename,
+      disposition,
+      contentType: fileType === "pdf" ? "application/pdf" : "text/plain; charset=utf-8",
+      expiresInSeconds,
       env,
     });
 
@@ -143,7 +151,7 @@ export const GET: APIRoute = async ({ request, locals }) => {
     return new Response(
       JSON.stringify({
         success: true,
-        data: { downloadUrl, filename },
+        data: { downloadUrl, filename, expiresInSeconds },
       }),
       { status: 200, headers: { "Content-Type": "application/json" } }
     );

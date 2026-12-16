@@ -116,6 +116,7 @@ export const resumeVersion = sqliteTable(
     versionNumber: integer("version_number").notNull(),
     sourceKey: text("source_key").notNull(),
     pdfKey: text("pdf_key"),
+    sourceHash: text("source_hash"),
     structuredData: text("structured_data", { mode: "json" }).notNull(),
     rawLatex: text("raw_latex"),
     isLatexCustom: integer("is_latex_custom", { mode: "boolean" }).default(false).notNull(),

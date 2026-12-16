@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { sha256Hex } from "../latex/hash";
 import {
+  createPresignedDownloadUrl,
   createPresignedUploadUrl,
   isValidStorageExtension,
   isValidStorageId,
@@ -62,8 +64,39 @@ describe("R2 presigned storage validation", () => {
       },
     });
     expect(key).toBe("resumes/user-1/resume-1/source/v-1.tex");
-    expect(uploadUrl).toContain("https://testaccount.r2.cloudflarestorage.com/test-bucket/resumes/user-1/resume-1/source/v-1.tex");
+    expect(uploadUrl).toContain(
+      "https://testaccount.r2.cloudflarestorage.com/test-bucket/resumes/user-1/resume-1/source/v-1.tex"
+    );
     expect(uploadUrl).toContain("X-Amz-Signature=");
     expect(uploadUrl).toContain("X-Amz-Expires=180");
+  });
+
+  test("createPresignedDownloadUrl supports inline disposition and clamped expiry", async () => {
+    const url = await createPresignedDownloadUrl({
+      key: "resumes/user-1/resume-1/pdf/v-1.pdf",
+      filename: "resume.pdf",
+      disposition: "inline",
+      contentType: "application/pdf",
+      expiresInSeconds: 900,
+      env: {
+        R2_ACCOUNT_ID: "testaccount",
+        R2_ACCESS_KEY_ID: "testkey",
+        R2_SECRET_ACCESS_KEY: "testsecret",
+        R2_BUCKET: "test-bucket",
+      },
+    });
+    expect(url).toContain("X-Amz-Signature=");
+    expect(url).toContain("X-Amz-Expires=900");
+    expect(url).toContain("response-content-disposition=inline");
+    expect(url).toContain("response-content-type=application%2Fpdf");
+  });
+
+  test("sha256Hex produces deterministic 64-char hex hashes", async () => {
+    const a = await sha256Hex("\\documentclass{article}");
+    const b = await sha256Hex("\\documentclass{article}");
+    const c = await sha256Hex("\\documentclass{report}");
+    expect(a).toHaveLength(64);
+    expect(a).toBe(b);
+    expect(a).not.toBe(c);
   });
 });

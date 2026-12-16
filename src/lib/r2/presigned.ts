@@ -75,6 +75,8 @@ export async function createPresignedUploadUrl({
 export interface PresignedDownloadOptions {
   key: string;
   filename: string;
+  disposition?: "attachment" | "inline";
+  contentType?: string;
   expiresInSeconds?: number;
   env?: Record<string, string | undefined>;
 }
@@ -82,19 +84,41 @@ export interface PresignedDownloadOptions {
 export async function createPresignedDownloadUrl({
   key,
   filename,
+  disposition = "attachment",
+  contentType,
   expiresInSeconds = 120, // 2 minutes default
   env,
 }: PresignedDownloadOptions) {
   const { client, endpoint } = getR2Client(env);
   const bucket = getR2BucketName(env);
+  const clampedExpiry = Math.max(60, Math.min(3600, Math.floor(expiresInSeconds)));
 
   const url = new URL(`${endpoint}/${bucket}/${key}`);
-  url.searchParams.set("X-Amz-Expires", String(expiresInSeconds));
-  url.searchParams.set("response-content-disposition", `attachment; filename="${filename}"`);
+  url.searchParams.set("X-Amz-Expires", String(clampedExpiry));
+  url.searchParams.set("response-content-disposition", `${disposition}; filename="${filename}"`);
+  if (contentType) {
+    url.searchParams.set("response-content-type", contentType);
+  }
 
   const signed = await client.sign(new Request(url, { method: "GET" }), {
     aws: { signQuery: true },
   });
 
   return signed.url;
+}
+
+export async function deleteR2Object(
+  key: string | null | undefined,
+  env?: Record<string, string | undefined>
+): Promise<void> {
+  if (!key || !isR2Configured(env)) return;
+  try {
+    const { client, endpoint } = getR2Client(env);
+    const bucket = getR2BucketName(env);
+    const url = new URL(`${endpoint}/${bucket}/${key}`);
+    const signed = await client.sign(new Request(url, { method: "DELETE" }));
+    await fetch(signed);
+  } catch (err) {
+    console.warn("[r2] Failed to delete old object:", key, err);
+  }
 }
