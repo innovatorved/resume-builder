@@ -90,7 +90,19 @@ export function generateCleanModern(data: ResumeData): string {
     tex += `\n% --- SUMMARY ---\n\\section{Summary}\n${escapeLatex(summary.trim())}\n`;
   }
 
-  const filteredSkills = (skills || []).filter((s) => s?.trim());
+  const filteredSkills = (skills || [])
+    .map((s) => {
+      if (typeof s === "string") return s.trim();
+      if (s && typeof s === "object") {
+        const obj = s as { category?: unknown; items?: unknown; name?: unknown };
+        if (typeof obj.category === "string" && typeof obj.items === "string") {
+          return `${obj.category}: ${obj.items}`.trim();
+        }
+        if (typeof obj.name === "string") return obj.name.trim();
+      }
+      return "";
+    })
+    .filter(Boolean);
   if (filteredSkills.length > 0) {
     tex += `\n% --- SKILLS ---\n\\section{Technical Skills}\n`;
     tex += `\\begin{itemize}[leftmargin=0.15in, labelsep=0.5em, itemsep=-2pt]\n`;
@@ -186,9 +198,17 @@ export function generateCleanModern(data: ResumeData): string {
 
   if (languages && languages.length > 0) {
     tex += `% --- LANGUAGES ---\n\\section{Languages}\n`;
-    const langStrings = languages.map(
-      (lang) => `\\textbf{${escapeLatex(lang.name)}} (${escapeLatex(lang.level)})`
-    );
+    const langStrings = languages
+      .map((lang) => {
+        if (typeof lang === "string") return escapeLatex(lang);
+        if (lang && typeof lang === "object") {
+          return lang.level
+            ? `\\textbf{${escapeLatex(lang.name)}} (${escapeLatex(lang.level)})`
+            : `\\textbf{${escapeLatex(lang.name)}}`;
+        }
+        return "";
+      })
+      .filter(Boolean);
     tex += `${langStrings.join(", ")}\n`;
   }
 
